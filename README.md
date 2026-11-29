@@ -16,7 +16,7 @@
 
 **2. 分类右键清理**
 
-在左侧分类上右键 → **合并重复文献…**，扫描该分类（含所有子分类）内的重复项。
+右击 **我的文库** 或左侧分类，选择带图标的 **合并重复文献…**。整库扫描包含未分类条目，分类扫描包含所选分类及其子分类。确认窗口只列出有重复文献的目录，并显示各组内每份副本的位置。跨分类的同一组只需确认一次。右键操作默认合并，可逐组取消勾选或更改动作，再点击 **确认处理勾选组**。
 
 **3. 重复分类识别**
 
@@ -190,7 +190,7 @@ After importing a RIS file, the plugin scans your library for duplicates and sho
 
 **2. Collection context menu**
 
-Right-click any collection → **Merge Duplicate Items…** to scan that collection (including subcollections).
+Right-click **My Library** or a collection and choose **Merge Duplicate Items…**. Review the folders containing duplicates and the location of each copy before confirming. A collection scan includes its descendants. A library scan also includes unfiled items. Each group appears once, even across folders.
 
 **3. Duplicate collection detection**
 

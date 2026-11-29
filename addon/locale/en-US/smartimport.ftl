@@ -7,4 +7,4 @@
 
 smartimport-menu-merge-duplicates =
     .label = Merge Duplicate Items…
-    .tooltiptext = Scan the selected collection (including subcollections) for duplicates and merge them
+    .tooltiptext = Review duplicates in My Library or the selected collections and their subcollections before merging

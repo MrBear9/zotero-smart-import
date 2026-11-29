@@ -15,18 +15,55 @@ function el(doc, tag, props = {}, style = {}) {
   return n;
 }
 
+/** 目录按分类 ID 构建，同一条目在一个分支内只计一次。 */
+function locationTree(doc, groups, locations) {
+  const roots = new Map();
+  for (const group of groups) {
+    for (const item of group.items) {
+      for (const path of locations.get(item.id)) {
+        let branch = roots;
+        for (const { id, name } of path) {
+          if (!branch.has(id)) branch.set(id, { name, items: new Set(), children: new Map() });
+          const node = branch.get(id);
+          node.items.add(item.id);
+          branch = node.children;
+        }
+      }
+    }
+  }
+  const tree = el(doc, 'section', {}, { paddingBottom: '10px' });
+  tree.appendChild(el(doc, 'strong', { textContent: '重复文献所在目录' }));
+  function render(branch, parent) {
+    for (const node of [...branch.values()].sort((a, b) => a.name.localeCompare(b.name))) {
+      const label = `${node.name}（${node.items.size} 条）`;
+      if (node.children.size) {
+        const details = el(doc, 'details', { open: true }, { marginInlineStart: '12px' });
+        details.appendChild(el(doc, 'summary', { textContent: label }, { cursor: 'pointer' }));
+        render(node.children, details);
+        parent.appendChild(details);
+      } else {
+        parent.appendChild(el(doc, 'div', { textContent: label }, { marginInlineStart: '12px' }));
+      }
+    }
+  }
+  render(roots, tree);
+  return tree;
+}
+
 /**
  * 批量确认对话框。
  *
  * @param {Array<{key, items, reason}>} groups
  * @param {string} [customTitle]
+ * @param {Map} [locations] - 右键预览中各副本在扫描范围内的分类路径
  * @returns {Promise<Record<string, string>|{cancelled:true}>}
  */
-export function showDuplicateDialog(groups, customTitle) {
+export function showDuplicateDialog(groups, customTitle, locations) {
   return new Promise((resolve) => {
     const win = Zotero.getMainWindow();
     if (!win) return resolve({ cancelled: true });
     const doc = win.document;
+    const defaultAction = locations ? 'merge' : 'skip';
 
     const overlay = el(doc, 'div', {}, {
       position: 'fixed',
@@ -65,7 +102,7 @@ export function showDuplicateDialog(groups, customTitle) {
     );
     header.appendChild(
       el(doc, 'div', {
-        textContent: '勾选要处理的条目（不勾选=原样保留）。默认动作为「跳过」，即删除新导入的副本。',
+        textContent: locations ? '核对目录及每份副本的位置，勾选要处理的组，再点击确认。默认合并并保留最早的条目。' : '勾选要处理的条目（不勾选=原样保留）。默认动作为「跳过」，即删除新导入的副本。',
       }, { fontSize: '12px', opacity: '0.7', marginTop: '4px' })
     );
     panel.appendChild(header);
@@ -77,12 +114,13 @@ export function showDuplicateDialog(groups, customTitle) {
       flex: '1 1 auto',
     });
 
+    if (locations) list.appendChild(locationTree(doc, groups, locations));
     const decisions = {};
     const checks = [];
 
     for (const g of groups) {
       const items = g.items || [];
-      decisions[g.key] = 'skip';
+      decisions[g.key] = defaultAction;
 
       const row = el(doc, 'div', {}, {
         padding: '12px 0',
@@ -127,6 +165,7 @@ export function showDuplicateDialog(groups, customTitle) {
       items.forEach((it, idx) => {
         const meta = [
           `#${it.id}`,
+          ...(locations ? [fieldOf(it, 'title'), ...locations.get(it.id).map(path => path.map(c => c.name).join(' › '))] : []),
           fieldOf(it, 'date'),
           fieldOf(it, 'publicationTitle') || fieldOf(it, 'publisher'),
         ]
@@ -155,7 +194,7 @@ export function showDuplicateDialog(groups, customTitle) {
         ['overwrite', '覆盖'],
         ['keep', '都保留'],
       ];
-      opts.forEach(([val, label], i) => {
+      opts.forEach(([val, label]) => {
         const wrap = el(doc, 'label', {}, {
           display: 'flex',
           alignItems: 'center',
@@ -166,7 +205,7 @@ export function showDuplicateDialog(groups, customTitle) {
           type: 'radio',
           name: `rsi-${g.key}`,
           value: val,
-          checked: i === 0,
+          checked: val === defaultAction,
         });
         radio.addEventListener('change', () => {
           if (radio.checked) {
@@ -217,10 +256,9 @@ export function showDuplicateDialog(groups, customTitle) {
     const btnAllKeep = mkBtn('全部保留');
 
     const setAll = (val) => {
-      for (const g of groups) {
-        decisions[g.key] = val;
-        const r = panel.querySelector(`input[name="rsi-${g.key}"][value="${val}"]`);
-        if (r) r.checked = true;
+      for (const g of groups) decisions[g.key] = val;
+      for (const radio of panel.querySelectorAll('input[type="radio"]')) {
+        radio.checked = radio.value === val;
       }
       checks.forEach((c) => (c.checked = true));
     };
@@ -232,7 +270,7 @@ export function showDuplicateDialog(groups, customTitle) {
 
     const right = el(doc, 'div', {}, { display: 'flex', gap: '10px' });
     const btnCancel = mkBtn('稍后处理');
-    const btnOk = mkBtn('执行', true);
+    const btnOk = mkBtn(locations ? '确认处理勾选组' : '执行', true);
 
     const close = (result) => {
       try {

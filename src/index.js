@@ -27,6 +27,7 @@ import {
   itemToPlain,
   loadRegularItems,
   collectCollectionItemIDs,
+  duplicateLocations,
   applyAction,
 } from './core/zotero-adapter.js';
 import { findDuplicateGroups, stripTimestampSuffix } from './dedupe/index.js';
@@ -55,9 +56,9 @@ export function install() {}
 
 export function uninstall() {}
 
-export function startup({ id, version }) {
+export function startup({ id, version, rootURI }) {
   if (instance) return;
-  instance = new SmartImportCore({ id, version });
+  instance = new SmartImportCore({ id, version, rootURI });
   instance.startup();
 }
 
@@ -72,9 +73,10 @@ export function shutdown() {
 // ============================================================
 
 class SmartImportCore {
-  constructor({ id, version }) {
+  constructor({ id, version, rootURI }) {
     this.id = id || PLUGIN_ID;
     this.version = version;
+    this.menuIcon = rootURI + 'content/icons/favicon.png';
 
     this.notifierID = null;
     this.processing = false;
@@ -101,7 +103,8 @@ class SmartImportCore {
       const ok = registerCollectionMenu({
         pluginID: this.id,
         l10nID: 'smartimport-menu-merge-duplicates',
-        onActivate: (cols) => this.onMenuActivate(cols),
+        icon: this.menuIcon,
+        onActivate: (scope) => this.onMenuActivate(scope),
       });
       if (!ok) Zotero.debug(`${LOG} 右键菜单未注册（MenuManager 不可用）`);
     } catch (e) {
@@ -187,7 +190,7 @@ class SmartImportCore {
   }
 
   async flushBatch() {
-    if (this.processing) return;
+    if (this.menuActive || this.processing) return;
 
     const itemIDs = this.pendingItems.slice();
     const colIDs = this.pendingCollections.slice();
@@ -349,38 +352,42 @@ class SmartImportCore {
 
   // ---------------------------------------------------------- 右键菜单
 
-  async onMenuActivate(collections) {
+  async onMenuActivate(scope) {
+    if (this.menuActive || this.processing) {
+      this.notify('已有查重任务正在处理');
+      return;
+    }
+    this.menuActive = true;
     try {
-      const itemIDs = collectCollectionItemIDs(collections);
-      if (!itemIDs.size) {
-        this.notify('选中的分类里没有条目');
-        return;
-      }
-
-      const scopeNames = collections.map((c) => c.name).join('、');
-      Zotero.debug(`${LOG} 扫描范围: ${scopeNames}，共 ${itemIDs.size} 条`);
-
-      const rawItems = await loadRegularItems(itemIDs);
-      const plain = rawItems.map(itemToPlain);
-
+      const { collections, libraryID, name } = scope;
+      const plain = collections.length
+        ? (await loadRegularItems(collectCollectionItemIDs(collections))).map(itemToPlain)
+        : await this.loadLibraryItems(libraryID);
       const groups = findDuplicateGroups(plain, {
         fuzzyThreshold: FUZZY_THRESHOLD,
         yearTolerance: YEAR_TOLERANCE,
       });
 
-      if (!groups.length) {
-        this.notify(`「${scopeNames}」中未发现重复文献`);
+      const hydrated = await this.hydrateGroups(groups);
+      const locations = duplicateLocations(hydrated, scope);
+      const visible = hydrated.map(g => ({ ...g, items: g.items.filter(it => locations.get(it.id)?.length) }))
+        .filter(g => g.items.length >= 2);
+      if (!visible.length) {
+        this.notify(`「${name}」中未发现重复文献`);
         return;
       }
-
-      const hydrated = await this.hydrateGroups(groups);
       const decisions = await showDuplicateDialog(
-        hydrated,
-        `在「${scopeNames}」中发现 ${hydrated.length} 组重复`
+        visible, `「${name}」 · ${visible.length} 组重复文献`, locations
       );
       if (!decisions || decisions.cancelled) return;
-
-      const stats = await this.runDecisions(hydrated, decisions);
+      const selected = visible.filter(g => decisions[g.key] !== 'keep');
+      const current = duplicateLocations(selected, scope);
+      if (selected.some(g => g.items.some(it => it.deleted ||
+        JSON.stringify(current.get(it.id)) !== JSON.stringify(locations.get(it.id))))) {
+        this.notify('条目或分类归属已变更，请重新预览后再处理');
+        return;
+      }
+      const stats = await this.runDecisions(visible, decisions);
       this.notify(
         `合并完成：跳过 ${stats.skipped}，合并 ${stats.merged}，` +
           `覆盖 ${stats.overwritten}，保留 ${stats.kept}`
@@ -388,6 +395,11 @@ class SmartImportCore {
     } catch (e) {
       Zotero.logError(`${LOG} 合并重复失败: ${e}`);
       this.notify('合并失败，详见错误控制台');
+    } finally {
+      this.menuActive = false;
+      if (!this.debounceTimer && (this.pendingItems.length || this.pendingCollections.length)) {
+        this.flushBatch().catch(e => Zotero.logError(e));
+      }
     }
   }
 

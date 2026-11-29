@@ -7,4 +7,4 @@
 
 smartimport-menu-merge-duplicates =
     .label = 合并重复文献…
-    .tooltiptext = 扫描选中分类（含子分类）中的重复文献，合并为一条
+    .tooltiptext = 预览我的文库或所选分类及子分类中的重复文献，确认后合并

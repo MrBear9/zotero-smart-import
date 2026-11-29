@@ -81,19 +81,43 @@ export function collectCollectionItemIDs(collections) {
   return ids;
 }
 
+/** 只构建重复条目实际所在的路径。多分类条目可出现在多条路径中。 */
+export function duplicateLocations(groups, { libraryID, collections }) {
+  const roots = new Set(collections.map(c => c.id));
+  const paths = new Map();
+  function pathFor(id) {
+    if (paths.has(id)) return paths.get(id);
+    const col = Zotero.Collections.get(id);
+    let path = [];
+    if (col && !col.deleted && col.libraryID === libraryID) {
+      const parent = col.parentID ? pathFor(col.parentID) : [];
+      if (parent.length || roots.has(id) || (!roots.size && !col.parentID)) {
+        path = [...parent, { id, name: col.name }];
+      }
+    }
+    paths.set(id, path);
+    return path;
+  }
+
+  const result = new Map();
+  for (const group of groups) {
+    for (const item of group.items) {
+      if (item.deleted || item.libraryID !== libraryID) continue;
+      const memberships = item.getCollections().map(pathFor).filter(path => path.length);
+      if (!memberships.length && !roots.size) memberships.push([{ id: 0, name: '未分类条目' }]);
+      result.set(item.id, memberships);
+    }
+  }
+  return result;
+}
+
 /** 把重复组里的条目合并：保留 id 最小的那条 */
 export async function mergeGroup(items) {
   const sorted = items.filter((x) => x && !x.deleted).sort((a, b) => a.id - b.id);
   if (sorted.length < 2) return { merged: 0 };
   const master = sorted[0];
   const others = sorted.slice(1);
-  for (const other of others) {
-    try {
-      await Zotero.Items.merge(master, [other]);
-    } catch {
-      await Zotero.Items.merge([master, other]);
-    }
-  }
+  await Zotero.Items.merge(master, others);
   return { merged: others.length };
 }
 
